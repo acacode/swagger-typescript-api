@@ -1337,7 +1337,12 @@ export class TypeTranslator {
   ) {
     const binary = binaryWire(wire) || mixedWire(wire);
 
-    const split = binary || (!isString(wire) && wire.projected.has(node.id));
+    const target =
+      !isString(wire) && this.model.graph.dialect.version === "3.0"
+        ? constraintTarget(this.model.graph, node)
+        : node;
+
+    const split = binary || (!isString(wire) && wire.projected.has(target.id));
 
     const suffix = split ? `:${wireKey(wire)}` : "";
     const id = projection ?? `${node.id}\0${role}${suffix}`;
@@ -1853,16 +1858,16 @@ export class TypeTranslator {
 
     const schema = node.value;
 
-    const fileWire = wire === "raw" ? "file" : filePart(wire, node);
+    const file = filePart(wire, node);
 
-    if (fileWire) {
+    if (file) {
       return intersect([
-        "Blob",
+        file.base,
         this.translate(
           node,
           direction,
           hint,
-          fileWire,
+          file.wire,
           role,
           parent,
           inheritedRules,

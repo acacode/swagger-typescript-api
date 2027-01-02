@@ -272,7 +272,7 @@ export function wholeQuery(
 }
 
 // A range, a choice of types or a non-UTF-8 charset requires raw bytes.
-function unrestrictedKind(types: readonly string[]) {
+export function multipartContentKind(types: readonly string[]) {
   const [type] = types;
 
   if (
@@ -321,7 +321,7 @@ export function unrestrictedPart(
       const { contentTypes } = part;
 
       return {
-        kind: unrestrictedKind(contentTypes),
+        kind: multipartContentKind(contentTypes),
         contentTypes,
         unrestricted: true,
         repeated,
@@ -403,6 +403,10 @@ function partStyle(part: Part | undefined, value: WireField[1]) {
 }
 
 function wireKind(part: Part | undefined, value: WireField[1]) {
+  if (part?.kind === "binaryOrText") {
+    return isString(value) ? "string" : "binary";
+  }
+
   if ((!part || part.unrestricted === true) && value instanceof Blob) {
     return "binary";
   }

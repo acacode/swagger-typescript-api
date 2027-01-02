@@ -14,6 +14,7 @@ import type { Part } from "../dialects/encoding.ts";
 import { swaggerStyle } from "../dialects/parameters.ts";
 import {
   arrayPositions,
+  declarationGroups,
   fields,
   schemaLayers,
   fallbackKeyword,
@@ -21,6 +22,7 @@ import {
 import {
   constantMatch,
   evaluateSchema,
+  kindAnalysis,
   possibleType,
   typesOf,
 } from "../dialects/predicate.ts";
@@ -40,7 +42,10 @@ import {
   matchingParts,
   mediaType,
 } from "../runtime/media.ts";
-import { validMultipartName } from "../runtime/request.ts";
+import {
+  multipartContentKind,
+  validMultipartName,
+} from "../runtime/request.ts";
 import type {
   MultipartDescriptor,
   MultipartSequence,
@@ -57,10 +62,13 @@ import {
 } from "./form-fields.ts";
 import type { FieldLayer, FormScope, Layer } from "./form-fields.ts";
 import { finite, literals } from "./literals.ts";
+import { binaryFormat } from "./scalars.ts";
+
+type FileWire = "file" | "binary" | "mixed" | "legacyFile";
 
 interface FormWire {
   kind: "form" | "part";
-  binary: Map<string, "file" | "binary">;
+  binary: Map<string, FileWire>;
   projected: Set<string>;
   children: Map<string, FormWire>;
   branches: Map<string, string>;
@@ -91,10 +99,8 @@ function formWire(projected: Set<string>): FormWire {
 export type Wire =
   | FormWire
   | "raw"
-  | "file"
+  | FileWire
   | "json"
-  | "binary"
-  | "mixed"
   | "predicate"
   | "opaque";
 
@@ -106,9 +112,60 @@ export function wireKey(wire: Wire) {
 }
 
 export function filePart(wire: Wire, node: NodeRef) {
-  return !isString(wire) && wire.kind === "part"
-    ? wire.binary.get(node.id)
-    : undefined;
+  if (wire === "raw") {
+    return { wire: "file", base: "Blob" } as const;
+  }
+
+  const part =
+    !isString(wire) && wire.kind === "part"
+      ? wire.binary.get(node.id)
+      : undefined;
+
+  const mode = wire === "legacyFile" ? wire : part;
+
+  if (!mode) {
+    return null;
+  }
+
+  // Even a required file can have an inner oneOf with a plain text arm.
+  return {
+    wire: mode === "legacyFile" ? "mixed" : mode,
+    base: mode === "mixed" ? "unknown" : "Blob",
+  } as const;
+}
+
+function binaryPart(graph: Graph, { contentEncoding, format }: Raw) {
+  if (graph.dialect.jsonSchema2020) {
+    return contentEncoding === "binary";
+  }
+
+  return graph.dialect.swagger ? format === "binary" : binaryFormat(format);
+}
+
+const binaryString = (graph: Graph, parts: Layer[]) =>
+  parts.find(({ schema }) => binaryPart(graph, schema));
+
+// An allOf applies the format to the whole string. A format inside a
+// choice only applies to that branch, so keep the enclosing string mixed.
+function legacyFileWire(graph: Graph, values: NodeRef[]) {
+  const groups = declarationGroups(graph, values);
+  const root = groups.next().value;
+
+  if (root && binaryString(graph, root)) {
+    const strings = root.filter(({ schema }) => schema["type"] === "string");
+
+    // A directly formatted string already projects to Blob.
+    if (
+      !strings.length ||
+      strings.some(({ schema }) => !binaryFormat(schema["format"]))
+    ) {
+      return "legacyFile";
+    }
+  }
+
+  return groups.some((layers) => binaryString(graph, layers))
+    ? "mixed"
+    : "json";
 }
 
 export function childWire(
@@ -138,7 +195,9 @@ export function childWire(
     }
 
     if (/^\/(?:anyOf|oneOf|then|else)\b/u.test(path)) {
-      return binaryUpload(graph, child);
+      return graph.dialect.jsonSchema2020
+        ? binaryUpload(graph, child)
+        : legacyFileWire(graph, [child]);
     }
   }
 
@@ -208,14 +267,11 @@ function checkTransfer(graph: Graph, items: Layer[], binary = false) {
   }
 }
 
-const binaryString = (graph: Graph, parts: Layer[]) =>
-  parts.find(({ schema }) =>
-    graph.dialect.jsonSchema2020
-      ? schema["contentEncoding"] === "binary"
-      : schema["format"] === "binary"
-  );
-
-type PartStep = "items" | { index: number } | { name: string };
+type PartStep =
+  | "items"
+  | { index: number }
+  | { name: string }
+  | { additional: true };
 
 function partNodes(graph: Graph, { node, schema }: Layer, step: PartStep) {
   if (step === "items") {
@@ -224,6 +280,10 @@ function partNodes(graph: Graph, { node, schema }: Layer, step: PartStep) {
 
   if ("index" in step) {
     return [arrayPositions(graph, node, schema).at(step.index)];
+  }
+
+  if ("additional" in step) {
+    return [graph.child(node, "additionalProperties")];
   }
 
   const declared = graph.child(node, "properties", step.name);
@@ -249,6 +309,7 @@ function requiresBinary(
   [step, ...rest]: PartStep[]
 ) {
   const known = new Map<string, boolean>();
+  const minUnvisitedChoices = graph.dialect.jsonSchema2020 ? 2 : 1;
 
   function required(root: NodeRef): boolean {
     const cached = known.get(root.id);
@@ -264,7 +325,7 @@ function requiresBinary(
 
       const binary =
         step === undefined
-          ? schema["contentEncoding"] === "binary"
+          ? binaryPart(graph, schema)
           : requiresBinary(graph, partNodes(graph, layer, step), rest);
 
       if (binary) {
@@ -275,7 +336,7 @@ function requiresBinary(
         const choices = list(schema[key]);
 
         if (
-          choices.length > 1 &&
+          choices.length >= minUnvisitedChoices &&
           choices.every((_, i) => required(graph.child(node, key, i)))
         ) {
           return true;
@@ -881,19 +942,57 @@ function encodedMatch(options: Encoding, source: Part): Part {
   }
 }
 
+const transferWire = (transfer?: Layer) => (transfer ? "binary" : "file");
+
 function projectFiles(
   wire: FormWire,
   values: NodeRef[],
   layers: Layer[],
-  typed: boolean
+  mode: FileWire
 ) {
   for (const { node } of layers) {
     wire.projected.add(node.id);
   }
 
   for (const node of values) {
-    wire.binary.set(node.id, typed ? "binary" : "file");
+    wire.binary.set(node.id, mode);
   }
+}
+
+// A name can occur in several form alternatives. Likewise, an array can
+// declare different item schemas in each alternative. Only combine allOf
+// declarations when descending to the field or item.
+function* legacyValues(
+  graph: Graph,
+  roots: NodeRef[],
+  [step, ...rest]: PartStep[]
+): Generator<NodeRef[]> {
+  if (step === undefined) {
+    yield roots;
+
+    return;
+  }
+
+  for (const layers of declarationGroups(graph, roots)) {
+    const children = layers
+      .flatMap((layer) => partNodes(graph, layer, step))
+      .filter(({ value }) => isRecord(value));
+
+    if (children.length) {
+      yield* legacyValues(graph, children, rest);
+    }
+  }
+}
+
+function allowsLegacyText(graph: Graph, values: NodeRef[]) {
+  const strings = kindAnalysis(graph, "string");
+
+  return values.every(
+    (value) =>
+      evaluateSchema(graph, value, (schema) =>
+        binaryFormat(schema["format"]) ? false : strings.local(schema)
+      ) !== false
+  );
 }
 
 // A cycle through a reference reuses a scope already visited in this walk.
@@ -913,8 +1012,9 @@ function* allWires(roots: Iterable<FormWire>) {
 function projectionKeys(wires: Map<Media, FormWire>, typed: Set<string>) {
   for (const wire of allWires(wires.values())) {
     const files = wire.binary
-      .keys()
-      .filter((id) => typed.has(id) || wire.binary.get(id) === "binary")
+      .entries()
+      .filter(([id, mode]) => typed.has(id) || mode !== "file")
+      .map(([id, mode]) => mode + id)
       .toArray()
       .toSorted();
 
@@ -1134,6 +1234,48 @@ function compileNamedForm(
     return result;
   }
 
+  function legacyFilePart(
+    wire: FormWire,
+    roots: NodeRef[],
+    layers: Layer[],
+    part: Exclude<Part, { kind: "multipart" }>,
+    name?: string
+  ): Part {
+    if (graph.dialect.swagger) {
+      return part;
+    }
+
+    const steps: PartStep[] = part.repeated === true ? ["items"] : [];
+    const multiple = roots.length > 1;
+
+    if (multiple) {
+      steps.unshift(name === undefined ? { additional: true } : { name });
+    }
+
+    const targets = multiple ? [root] : roots;
+
+    const textEncoding =
+      request &&
+      (!part.contentTypes ||
+        multipartContentKind(part.contentTypes) === "string");
+
+    let text = false;
+
+    for (const values of legacyValues(graph, targets, steps)) {
+      const mode = legacyFileWire(graph, values);
+
+      if (mode !== "json") {
+        projectFiles(wire, values, layers, mode);
+      }
+
+      text ||= textEncoding && allowsLegacyText(graph, values);
+    }
+
+    return text && !requiresBinary(graph, targets, steps)
+      ? { ...part, kind: "binaryOrText" }
+      : part;
+  }
+
   function checkBinaryField(
     wire: FormWire,
     local: Layer[],
@@ -1266,22 +1408,32 @@ function compileNamedForm(
       return encoded(options, context);
     }
 
-    if (kind !== "binary") {
+    const result = encodeField(part, type, source, fieldsOfValue, options);
+
+    if (result.kind !== "binary") {
       requireTyped(wire, values);
     } else if (graph.dialect.jsonSchema2020) {
       projectFiles(
         wire,
         values,
         [...declarations, ...fieldsOfValue, ...items],
-        transfer !== undefined
+        transferWire(transfer)
       );
 
       if (transfer) {
         checkBinaryField(wire, local, roots, transfer.node, repeated, name);
       }
+    } else {
+      return legacyFilePart(
+        wire,
+        roots,
+        [...declarations, ...fieldsOfValue, ...items],
+        result,
+        name
+      );
     }
 
-    return encodeField(part, type, source, fieldsOfValue, options);
+    return result;
   }
 
   const scoped = request && graph.dialect.jsonSchema2020;
@@ -1613,7 +1765,7 @@ function compileOrderedParts(
         wire,
         roots,
         [...layers, ...declarations, ...items],
-        transfer !== undefined
+        transferWire(transfer)
       );
 
       if (transfer) {

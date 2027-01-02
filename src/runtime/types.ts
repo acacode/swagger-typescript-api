@@ -75,7 +75,14 @@ export type FormEncodings = Readonly<
 
 type PartContent =
   | {
-      kind: "string" | "number" | "boolean" | "json" | "binary" | "choice";
+      kind:
+        | "string"
+        | "number"
+        | "boolean"
+        | "json"
+        | "binary"
+        | "binaryOrText"
+        | "choice";
       nested?: never;
     }
   | { kind: "multipart"; nested: MultipartDescriptor | MultipartSequence };
