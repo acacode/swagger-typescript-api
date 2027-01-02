@@ -55,6 +55,7 @@ import {
   objectProjection,
   patternBranches,
   projectedAlternatives,
+  references,
   tupleLength,
   typeKeys,
   typeParents,
@@ -5414,15 +5415,40 @@ function projection(env: TypeEnvironment, direction: Direction) {
 
   let guarded: Set<TypeExpr> | undefined;
 
-  function guardedReference(expr: TypeExpr): TypeExpr | undefined {
-    if (isString(expr) || expr.kind !== "ref") {
+  function hasBound(expr: TypeExpr) {
+    guarded ??= boundContainers(env.types.values(), lookup);
+
+    return guarded.has(expr);
+  }
+
+  function sameReferences(expr: TypeExpr) {
+    return references(expr, "types").every(
+      (id) => env.identifiers.input.get(id) === env.identifiers.output.get(id)
+    );
+  }
+
+  function sharedTarget(
+    expr: TypeExpr,
+    composed: boolean,
+    parent?: TypeExpr
+  ): TypeExpr | undefined {
+    if (
+      parent !== undefined &&
+      isContainer(expr) &&
+      isContainer(parent) &&
+      hasBound(parent)
+    ) {
+      // A child with its own bound needs a different object arm in a composition.
+      return composed || !hasBound(expr) ? expr : undefined;
+    }
+
+    if (!composed || isString(expr) || expr.kind !== "ref") {
       return undefined;
     }
 
-    guarded ??= boundContainers(env.types.values(), lookup);
     const target = lookup(expr.id);
 
-    return target !== undefined && guarded.has(target)
+    return target !== undefined && hasBound(target)
       ? resolveReference(target, lookup)
       : undefined;
   }
@@ -5476,7 +5502,8 @@ function projection(env: TypeEnvironment, direction: Direction) {
   return {
     names,
     lookup,
-    guardedReference,
+    sharedTarget,
+    sameReferences,
     impossibleItem,
     acceptsMethod: methodMatcher(lookup),
     expanding: new Set<ArrayTypeExpr>(),
@@ -5670,7 +5697,7 @@ function typeEmitter(
   context: Projection,
   node: NodeRef,
   reserveType: (source: NodeRef) => SharedType,
-  deferred?: Set<() => void>
+  bindAfterModels?: Set<() => void>
 ) {
   let remaining = 65_536;
   const local = sharedTypes();
@@ -5706,7 +5733,6 @@ function typeEmitter(
 
   function boundType({ min, max }: ArrayBounds, composed: boolean) {
     // A sibling can constrain a key such as constructor on a non-array.
-    // The tuple itself is identical in both projections.
     const other = arrayOrOther("never", composed ? undefined : "unknown");
 
     const parts = [
@@ -5728,15 +5754,19 @@ function typeEmitter(
   function* render(
     expr: TypeExpr,
     repeat: boolean,
-    composed = false
+    composed = false,
+    parent?: TypeExpr
   ): Emission {
     count();
 
-    // Siblings can constrain objects inside a referenced field or array item.
-    const guarded = composed ? context.guardedReference(expr) : undefined;
+    const target = context.sharedTarget(expr, composed, parent);
 
-    if (guarded !== undefined) {
-      return sharedAlias(guarded, context.referenceProducts);
+    if (target !== undefined) {
+      const products = context.sameReferences(target)
+        ? context.boundProducts
+        : context.referenceProducts;
+
+      return sharedAlias(target, products);
     }
 
     const bounds = composed ? checkedArrayBounds(expr) : standaloneBound(expr);
@@ -5750,11 +5780,11 @@ function typeEmitter(
     const nested = composed || !isContainer(member);
 
     function emit(item: TypeExpr) {
-      return render(item, repeat && !shared, nested);
+      return render(item, repeat && !shared, nested, expr);
     }
 
     function repeated(item: TypeExpr) {
-      return render(item, true, nested);
+      return render(item, true, nested, expr);
     }
 
     function* emitWithOrigin(): Emission {
@@ -5830,8 +5860,8 @@ function typeEmitter(
   return (member: TypeExpr) => {
     const result = typeNode(render(member, false));
 
-    if (deferred && pending.size) {
-      deferred.add(bindAliases);
+    if (bindAfterModels && pending.size) {
+      bindAfterModels.add(bindAliases);
     } else {
       bindAliases();
     }
@@ -6130,7 +6160,7 @@ export function emitDeclarations(
     return { reference: f.createTypeReferenceNode(name), bind };
   }
 
-  const deferred = new Set<() => void>();
+  const bindAfterModels = new Set<() => void>();
 
   const statements = env.models.flatMap<ts.Statement>((binding) => {
     const { identifier, declaration, direction, containers } = binding;
@@ -6147,7 +6177,7 @@ export function emitDeclarations(
       projections[direction],
       declaration.node,
       reserveType,
-      deferred
+      bindAfterModels
     );
 
     const aliases = containers.map(({ name, type }) =>
@@ -6178,13 +6208,11 @@ export function emitDeclarations(
     return declarations;
   });
 
-  // Reserve each model's tuple aliases before a composition can expand
-  // them, even if the composition sorts first.
-  for (const bind of deferred) {
+  for (const bind of bindAfterModels) {
     bind();
   }
 
-  deferred.clear();
+  bindAfterModels.clear();
 
   function inline({ expr, direction, node }: TypeUse) {
     const type = typeEmitter(projections[direction], node, reserveType)(expr);
