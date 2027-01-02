@@ -108,14 +108,16 @@ describe.each(fetchModes)("Finite property annotations (%s)", (mode) => {
       components: { schemas: { Group: group } },
     });
 
-    const groups = sets.map((active) =>
-      Object.fromEntries(
-        [...active].flatMap((name) => [
-          [`on${name}`, "on"],
-          [name, "ok"],
-        ])
-      )
-    );
+    const groups = sets.map((active) => {
+      const value: Record<string, string> = {};
+
+      for (const name of active) {
+        value[`on${name}`] = "on";
+        value[name] = "ok";
+      }
+
+      return value;
+    });
 
     const issues = await consumerDiagnostics(
       await generateForMode(spec, mode),
