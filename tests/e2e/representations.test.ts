@@ -4569,6 +4569,185 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     await expect(sent[1]?.text()).resolves.toBe("v=1");
   });
 
+  it("sends OpenAPI 3.0 files with string and binary on separate allOf layers", async () => {
+    const format = { format: "binary" };
+    const schema = ref("Form");
+    const binary = { ...text, ...format };
+    const fileForm = requiredField("file", binary);
+    const choices = { oneOf: [fileForm, requiredField("file", text)] };
+    const choice = { oneOf: [ref("Alias"), text] };
+
+    const dictionaries = {
+      oneOf: [
+        { type: "object", additionalProperties: binary },
+        { type: "object", additionalProperties: text },
+      ],
+    };
+
+    const source = doc({
+      openapi: "3.0.4",
+      components: {
+        schemas: {
+          Text: text,
+          Data: { allOf: [format, ref("Text")] },
+          Alias: ref("Data"),
+          Form: ref("Upload"),
+          Upload: requiredObject({
+            file: { allOf: [text, format] },
+            files: { type: "array", items: ref("Data") },
+            caption: ref("Text"),
+          }),
+        },
+      },
+      paths: {
+        "/upload": send("upload", { "multipart/form-data": { schema } }),
+        "/json": send("json", { [json]: { schema } }),
+        "/pick": send("pick", {
+          "multipart/form-data": { schema: requiredField("file", choice) },
+        }),
+        "/wrapped": send("wrapped", {
+          "multipart/form-data": {
+            schema: requiredField("file", {
+              ...text,
+              pattern: "^p",
+              anyOf: [ref("Alias"), text],
+            }),
+          },
+        }),
+        "/conjunct": send("conjunct", {
+          "multipart/form-data": {
+            schema: requiredField("file", {
+              allOf: [ref("Text"), { oneOf: [binary, ref("Text")] }],
+            }),
+          },
+        }),
+        "/encoded": send("encoded", {
+          "multipart/form-data": {
+            schema: requiredObject({
+              files: { type: "array", items: choice },
+              raw: choice,
+            }),
+            encoding: {
+              files: { contentType: plain },
+              raw: { contentType: "application/octet-stream" },
+            },
+          },
+        }),
+        "/choose": send("choose", {
+          "multipart/form-data": { schema: choices },
+        }),
+        "/dictionary": send("dictionary", {
+          "multipart/form-data": { schema: dictionaries },
+        }),
+        "/formats": send("formats", {
+          "multipart/form-data": {
+            schema: requiredField("file", {
+              anyOf: [binary, { ...text, format: "file" }],
+            }),
+          },
+        }),
+        "/required": send("required", {
+          "multipart/form-data": { schema: { allOf: [fileForm, choices] } },
+        }),
+      },
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      type Upload = api.UploadInput["body"];
+      type File = Assert<Equal<Upload["file"], Blob>>;
+      type Files = Assert<Equal<Upload["files"][number], Blob>>;
+      type Json = Assert<Equal<api.Data, string>>;
+      const file = new Blob([Uint8Array.of(255, 0)]);
+      await items.upload({body:{file, files:[file, file], caption:"ok"}});
+      await items.json({body:{file:"text", files:["text"], caption:"ok"}});
+      await items.encoded({body:{files:["plain",file], raw:file}});
+      await items.pick({body:{file}});
+      await items.pick({body:{file:"plain"}});
+      await items.wrapped({body:{file}});
+      await items.wrapped({body:{file:"plain"}});
+      await items.conjunct({body:{file}});
+      await items.conjunct({body:{file:"plain"}});
+      await items.choose({body:{file}});
+      await items.choose({body:{file:"plain"}});
+      await items.dictionary({body:{file}});
+      await items.dictionary({body:{file:"plain"}});
+      await items.required({body:{file}});
+      await items.formats({body:{file}});
+      const image = new Blob(["x"], {type:"image/png"});
+      for (const submit of [
+        ...(${mode === "zod"} ? [() => items.wrapped({body:{file:"xyz"}})] : []),
+        () => items.encoded({body:{files:[file], raw:"plain"}}),
+        () => items.encoded({body:{files:[image], raw:file}}),
+        () => items.required({body:{/*TS2322*/file/*end*/:"plain"}}),
+        () => items.formats({body:{/*TS2322*/file/*end*/:"plain"}}),
+      ]) {
+        try {
+          await submit();
+          throw new Error("Sent an invalid multipart value");
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+        }
+      }
+    `,
+      mode
+    );
+
+    const bytes = Uint8Array.of(255, 0);
+    const [upload, data, encoded, ...requests] = sent;
+    assert.isDefined(upload);
+    const fields = await formParts(upload);
+    expect(fields.map((part) => [part.name, part.bytes])).toStrictEqual([
+      ["file", bytes],
+      ["files", bytes],
+      ["files", bytes],
+      ["caption", new TextEncoder().encode("ok")],
+    ]);
+    await expect(data?.json()).resolves.toStrictEqual({
+      file: "text",
+      files: ["text"],
+      caption: "ok",
+    });
+
+    assert.isDefined(encoded);
+    const parts = await formParts(encoded);
+    expect(
+      parts.map((part) => [part.name, part.headers["content-type"], part.bytes])
+    ).toStrictEqual([
+      ["files", undefined, new TextEncoder().encode("plain")],
+      ["files", plain, bytes],
+      ["raw", "application/octet-stream", bytes],
+    ]);
+
+    const values = await Promise.all(
+      requests.map(async (request) => {
+        const formData = await request.formData();
+        const value = formData.get("file");
+
+        return [
+          new URL(request.url).pathname,
+          value instanceof Blob ? await value.bytes() : value,
+        ];
+      })
+    );
+
+    expect(values).toStrictEqual([
+      ["/pick", bytes],
+      ["/pick", "plain"],
+      ["/wrapped", bytes],
+      ["/wrapped", "plain"],
+      ["/conjunct", bytes],
+      ["/conjunct", "plain"],
+      ["/choose", bytes],
+      ["/choose", "plain"],
+      ["/dictionary", bytes],
+      ["/dictionary", "plain"],
+      ["/required", bytes],
+      ["/formats", bytes],
+    ]);
+  });
+
   it("encodes fields declared by successful multipart branches", async () => {
     const multipart = "multipart/form-data";
 
