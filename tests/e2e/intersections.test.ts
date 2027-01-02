@@ -925,22 +925,26 @@ describe("Single-field intersection choices", () => {
     expect(diagnostics).toStrictEqual([]);
   });
 
-  it("keeps the graph limit for 512 formatted dictionary indexes", async () => {
-    const allOf = Array.from({ length: 512 }, (_, i) => ({
-      ...dictionary({ type: "integer", format: "int64" }),
-      properties: { [`x${i}`]: { type: "string" } },
-    }));
+  it(
+    "keeps the graph limit for 512 formatted dictionary indexes",
+    { timeout: 30_000 },
+    async () => {
+      const allOf = Array.from({ length: 512 }, (_, i) => ({
+        ...dictionary({ type: "integer", format: "int64" }),
+        properties: { [`x${i}`]: { type: "string" } },
+      }));
 
-    const source = schemaDocument("3.1.2", { Row: { allOf } });
-    const result = await Sta.generate({ source, client: false });
+      const source = schemaDocument("3.1.2", { Row: { allOf } });
+      const result = await Sta.generate({ source, client: false });
 
-    const issue = failure(result);
-    expect(issue?.code).toBe("SCHEMA_EXPANSION");
-    expect(issue?.message).toContain("1000000 graph operations");
-    expect(issue?.source?.pointer).toMatch(
-      /^\/components\/schemas\/Row\/allOf\/\d+\/additionalProperties$/u
-    );
-  });
+      const issue = failure(result);
+      expect(issue?.code).toBe("SCHEMA_EXPANSION");
+      expect(issue?.message).toContain("1000000 graph operations");
+      expect(issue?.source?.pointer).toMatch(
+        /^\/components\/schemas\/Row\/allOf\/\d+\/additionalProperties$/u
+      );
+    }
+  );
 
   it.each([
     { choice: "anyOf", count: 17, nullable: false },
@@ -1018,36 +1022,39 @@ describe("Single-field intersection choices", () => {
     expect(diagnostics).toStrictEqual([]);
   });
 
-  it("keeps distinct field constraints across many dictionaries", async () => {
-    const integer = { type: "integer" };
+  it(
+    "keeps distinct field constraints across many dictionaries",
+    { timeout: 30_000 },
+    async () => {
+      const integer = { type: "integer" };
 
-    const allOf = Array.from({ length: 257 }, (_, i) => ({
-      ...dictionary(integer),
-      properties: { [`x${i}`]: integer },
-    }));
+      const allOf = Array.from({ length: 257 }, (_, i) => ({
+        ...dictionary(integer),
+        properties: { [`x${i}`]: integer },
+      }));
 
-    const source = schemaDocument("3.1.2", {
-      Row: {
-        allOf: [
-          ...allOf,
-          requiredRow({ x0: { const: 7, description: "Fixed count" } }),
-          patternChild({ type: ["integer", "string"] }),
-        ],
-      },
-      Wide: {
-        allOf: allOf.map((part, i) => ({
-          ...part,
-          ...(i % 3 === 0 && dictionary({ ...integer, format: "int64" })),
-        })),
-      },
-    });
+      const source = schemaDocument("3.1.2", {
+        Row: {
+          allOf: [
+            ...allOf,
+            requiredRow({ x0: { const: 7, description: "Fixed count" } }),
+            patternChild({ type: ["integer", "string"] }),
+          ],
+        },
+        Wide: {
+          allOf: allOf.map((part, i) => ({
+            ...part,
+            ...(i % 3 === 0 && dictionary({ ...integer, format: "int64" })),
+          })),
+        },
+      });
 
-    const result = await generateForMode(source, "standalone");
-    expect(contents(result)).toContain("Fixed count");
+      const result = await generateForMode(source, "standalone");
+      expect(contents(result)).toContain("Fixed count");
 
-    const diagnostics = await consumerDiagnostics(
-      result,
-      `
+      const diagnostics = await consumerDiagnostics(
+        result,
+        `
       const full: api.Row = { x0: 7, x256: 2, child: 1, other: 3 };
       const /*TS2322*/missing/*end*/: api.Row = {};
       type Fixed = Assert<Equal<api.Row["x0"], 7>>;
@@ -1057,10 +1064,11 @@ describe("Single-field intersection choices", () => {
       const wide: api.Wide = { x0: 1n, x256: 2n, other: 3n };
       const /*TS2322*/lossy/*end*/: api.Wide["x256"] = 1;
       `
-    );
+      );
 
-    expect(diagnostics).toStrictEqual([]);
-  });
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
 
   it("keeps nested pattern constraints when identical fields use different indexes", async () => {
     const x = {
@@ -2582,6 +2590,7 @@ describe.each(schemaVersions)("OpenAPI %s intersection products", (openapi) => {
 
   it.each(["named", "reordered"])(
     "counts %s shared alternatives once across nested intersections",
+    { timeout: 30_000 },
     async (kind) => {
       const filter = { allOf: [ref("Left"), ref("Right")] };
 

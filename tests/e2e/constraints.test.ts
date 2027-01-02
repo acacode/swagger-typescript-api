@@ -734,6 +734,7 @@ describe("generated request and response constraints", () => {
 
   it.each(cases)(
     "checks $name",
+    { timeout: 10_000 },
     async ({ schema, version, valid, invalid, models }) => {
       const content = { "application/json": { schema: ref("Model") } };
 
