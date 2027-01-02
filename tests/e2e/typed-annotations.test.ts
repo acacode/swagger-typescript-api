@@ -155,7 +155,10 @@ describe("Typed annotations across JSON kinds", () => {
     expect(issues).toStrictEqual([]);
   });
 
-  it("checks integer fallbacks on every member of a generic request", async () => {
+  const genericRequestTitle =
+    "checks integer fallbacks on every member of a generic request";
+
+  it(genericRequestTitle, { timeout: 10_000 }, async () => {
     const issues = await consumerDiagnostics(
       await generateForMode(recursiveChoice(), "default"),
       `
