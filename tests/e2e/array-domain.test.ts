@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { consumerDiagnostics } from "../consumer.ts";
 import { schemaDocument, validators } from "../schema.ts";
-import { fetchModes, generateForMode } from "../support.ts";
+import { fetchModes, generateForMode, pets } from "../support.ts";
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const integer = { type: "integer" };
@@ -10,6 +10,13 @@ const numeric = { type: "array", items: integer };
 
 const array = { type: "array" };
 const nonempty = { ...array, minItems: 1 };
+
+const mixed = {
+  type: ["array", "object"],
+  properties: { x: integer },
+};
+
+const closed = { ...mixed, required: ["x"], additionalProperties: false };
 
 const lengths = {
   OnlyEmpty: { oneOf: [array, nonempty] },
@@ -21,9 +28,89 @@ const lengths = {
   NonNumeric: { oneOf: [array, { ...nonempty, items: integer }] },
   Contains: { oneOf: [array, { ...array, contains: integer }] },
   Bounded: { oneOf: [array, { ...nonempty, maxItems: 1 }] },
+  Short: { oneOf: [array, { ...array, minItems: 2 }] },
+  Long: { oneOf: [array, { ...array, maxItems: 1 }] },
+  Large: { oneOf: [array, { ...array, minItems: 1000 }] },
+  UnrestrictedItems: { oneOf: [array, { ...nonempty, items: {} }] },
+  NoLength: { oneOf: [array, nonempty, { enum: [[], [1]] }] },
+  Closed: closed,
+  Inline: { oneOf: [nonempty, closed] },
+  Linked: { oneOf: [ref("Nonempty"), ref("Closed")] },
+  Nested: {
+    oneOf: [nonempty, { anyOf: [array, { ...closed, type: "object" }] }],
+  },
+  Parent: { oneOf: [nonempty, mixed], unevaluatedProperties: false },
+  Count: { oneOf: [nonempty, { type: ["array", "object"], minProperties: 1 }] },
+  WithExtras: {
+    oneOf: [
+      { ...array, maxItems: 0 },
+      { ...mixed, required: ["x"] },
+    ],
+  },
+  Open: { oneOf: [nonempty, { ...mixed, additionalProperties: true }] },
 };
 
 describe("Exclusive array lengths", () => {
+  it("keeps many disjoint tuple bounds within the projection budget", async () => {
+    const sizes = Array.from({ length: 32 }, (_, i) => 64 + 2 * i);
+
+    const oneOf = [
+      ...sizes.map((size) => ({ ...array, minItems: size, maxItems: size })),
+      ...Array.from({ length: 24 }, (_, i) => ({
+        ...array,
+        items: { const: `a${i}` },
+      })),
+    ];
+
+    const source = schemaDocument("3.1.2", { Row: { oneOf } });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+        const single: api.Row = ["a1"];
+        const /*TS2322*/empty/*end*/: api.Row = [];
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it.each(["enum", "const-enum"] as const)(
+    "preserves the common %s literal inside non-empty arrays",
+    async (enumStyle) => {
+      const allOf = ["Left", "Right"].map((name) => ({
+        type: "object",
+        required: ["list"],
+        properties: {
+          list: {
+            ...nonempty,
+            items: {
+              type: "object",
+              required: ["status"],
+              properties: { status: ref(name) },
+            },
+          },
+        },
+      }));
+
+      const source = schemaDocument("3.1.2", {
+        Left: { type: "string", enum: ["active", "deactivated"] },
+        Right: { type: "string", enum: ["active", "deleted"] },
+        Row: { allOf },
+      });
+
+      const issues = await consumerDiagnostics(
+        await pets({ source, enumStyle, client: false }),
+        `
+        const valid: api.Row = { list: [{ status: "active" }] };
+        const invalid: api.Row = { list: [{ /*TS2322*/status/*end*/: "deleted" }] };
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
   it("validates the original alternatives", async () => {
     const accepts = await validators("3.1.2", lengths);
     expect(accepts("OnlyEmpty", [])).toBeTruthy();
@@ -52,7 +139,24 @@ describe("Exclusive array lengths", () => {
         const /*TS2322*/zero/*end*/: api.Positive = [];
         type Covered = Assert<Equal<api.Covered, never>>;
         const partial: api.NonNumeric & api.Contains = ["x"];
-        const longer: api.Bounded = [1, 2];
+        const longer: api.Bounded & api.Long = [1, 2];
+        const short: api.Short[] = [[], [1]];
+        const skipped: api.Bounded = [];
+        const /*TS2322*/one/*end*/: api.Bounded = [1];
+        const /*TS2322*/two/*end*/: api.Short = [1, 2];
+        const /*TS2322*/single/*end*/: api.Long = [1];
+        const largeBound: api.Large = [1, 2];
+        const /*TS2322*/nonempty/*end*/: api.UnrestrictedItems = [1];
+        type None = Assert<Equal<api.NoLength, never>>;
+        const rows: (api.Inline & api.Linked & api.Parent)[] = [[], { x: 1 }];
+        const counted: api.Count = { x: 1 };
+        const extras: api.WithExtras = { x: 1, extra: 2 };
+        const open: api.Open = { x: 1, extra: 2 };
+        const explicit: api.Open = { x: 1, constructor: 2, toString: 3 };
+        const inline: api.Inline = { x: 1, /*TS2353*/extra/*end*/: 2 };
+        const linked: api.Linked = { x: 1, /*TS2353*/extra/*end*/: 2 };
+        const nested: api.Nested = { x: 1, /*TS2353*/extra/*end*/: 2 };
+        const parent: api.Parent = { x: 1, /*TS2353*/extra/*end*/: 2 };
         `
       );
 
@@ -60,6 +164,42 @@ describe("Exclusive array lengths", () => {
     }
   );
 });
+
+describe.each([...fetchModes, "standalone"] as const)(
+  "Non-empty array items (%s)",
+  (mode) => {
+    it("keeps tagged and recursive items distinct from a model named NonEmptyArray", async () => {
+      const oneOf = ["a", "b", "c"].map((tag) => ({
+        ...array,
+        items: {
+          type: "object",
+          properties: { tag: { const: tag } },
+          required: ["tag"],
+        },
+      }));
+
+      const source = schemaDocument("3.1.2", {
+        Tagged: { oneOf },
+        Recursive: { ...nonempty, items: ref("Recursive") },
+        NonEmptyArray: integer,
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const tag: api.Tagged = [{ tag: "b" }];
+        tag.push({ tag: "b" });
+        const /*TS2322*/empty/*end*/: api.Tagged = [];
+        const name: api.NonEmptyArray = 1;
+        declare const recursive: api.Recursive;
+        recursive[0] satisfies api.Recursive;
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    });
+  }
+);
 
 describe.each([...fetchModes, "standalone"] as const)(
   "Exclusive arrays (%s)",
