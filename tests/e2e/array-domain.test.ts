@@ -90,6 +90,55 @@ const lengths = {
     ],
   },
   Open: { oneOf: [nonempty, { ...mixed, additionalProperties: true }] },
+  Overlapping: { oneOf: [{ minItems: 1 }, { additionalProperties: true }] },
+  ArrayParent: { ...array, oneOf: [{}, { minItems: 1 }] },
+  Competing: {
+    oneOf: [
+      { minItems: 1 },
+      {
+        anyOf: [
+          nonempty,
+          {
+            ...mixed,
+            type: "object",
+            required: ["x"],
+            additionalProperties: true,
+          },
+        ],
+      },
+    ],
+  },
+  OpenRival: {
+    oneOf: [
+      { ...nonempty, additionalProperties: { type: "string" } },
+      { ...mixed, additionalProperties: true },
+    ],
+  },
+  Declared: {
+    oneOf: [
+      nonempty,
+      {
+        ...mixed,
+        properties: { constructor: integer },
+        additionalProperties: { type: "string" },
+      },
+    ],
+  },
+  StringExtras: {
+    oneOf: [
+      { ...array, items: {} },
+      {
+        anyOf: [
+          { ...array, items: {} },
+          {
+            ...mixed,
+            type: "object",
+            additionalProperties: { type: "string" },
+          },
+        ],
+      },
+    ],
+  },
 };
 
 describe("Exclusive array lengths", () => {
@@ -265,6 +314,15 @@ describe("Exclusive array lengths", () => {
         const extras: api.WithExtras = { x: 1, extra: 2 };
         const open: api.Open = { x: 1, extra: 2 };
         const explicit: api.Open = { x: 1, constructor: 2, toString: 3 };
+        const parentArray: api.ArrayParent = [];
+        parentArray.push(/*TS2345*/1/*end*/);
+        const missing: api.Competing = { constructor: 1 };
+        const rival: api.OpenRival = { constructor: 1 };
+        const own: api.Declared = { constructor: 1 };
+        const wrongExtra: api.Declared = { x: 1, /*TS2322*/toString/*end*/: "ok" };
+        const text: api.StringExtras = { constructor: "ok" };
+        const overlap: api.Overlapping = { /*TS2322*/constructor/*end*/: 1 };
+        const wrong: api.StringExtras = { /*TS2322*/constructor/*end*/: 1 };
         const inline: api.Inline = { x: 1, /*TS2353*/extra/*end*/: 2 };
         const linked: api.Linked = { x: 1, /*TS2353*/extra/*end*/: 2 };
         const nested: api.Nested = { x: 1, /*TS2353*/extra/*end*/: 2 };
