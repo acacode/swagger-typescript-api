@@ -57,6 +57,7 @@ import {
   projectedAlternatives,
   references,
   tupleLength,
+  tupleLimit,
   typeKeys,
   typeParents,
   union,
@@ -5355,24 +5356,33 @@ function sharedTypes() {
   return new Map<TypeExpr | number, SharedType | undefined>();
 }
 
-function standaloneBound(type: TypeExpr): ArrayBounds | undefined {
+function standaloneBounds(type: TypeExpr): ArrayBounds[] | undefined {
   if (isString(type)) {
     return undefined;
   }
 
   if (type.kind === "checked" && type.constraint.kind === "array") {
-    return type.constraint;
+    return [type.constraint];
   }
 
   if (type.kind !== "oneOf" || type.domains || type.members.length !== 2) {
     return undefined;
   }
 
-  // An object-only check accepts every array. The other branch's minimum
-  // therefore excludes that length and above when all items are allowed.
+  // An object-only check accepts every array. Only lengths outside the
+  // other branch's range survive when it accepts every item.
   const array = type.members.find(isContainer);
 
-  if (array?.kind !== "array" || !array.min || array.max !== undefined) {
+  if (
+    array?.kind !== "array" ||
+    !array.min ||
+    array.prefix.length ||
+    array.item !== "unknown"
+  ) {
+    return undefined;
+  }
+
+  if (array.max !== undefined && array.max >= tupleLimit) {
     return undefined;
   }
 
@@ -5380,16 +5390,22 @@ function standaloneBound(type: TypeExpr): ArrayBounds | undefined {
     (part) => checksObjectsOnly(part) && typeProjection(part) === "unknown"
   );
 
-  return objectCheck && !array.prefix.length && array.item === "unknown"
-    ? { kind: "array", min: 0, max: array.min - 1 }
-    : undefined;
+  if (!objectCheck) {
+    return undefined;
+  }
+
+  const shorter: ArrayBounds = { kind: "array", min: 0, max: array.min - 1 };
+
+  return array.max === undefined
+    ? [shorter]
+    : [shorter, { kind: "array", min: array.max + 1 }];
 }
 
 function boundContainers(roots: Iterable<TypeExpr>, lookup: Lookup) {
   const guarded = new Set<TypeExpr>();
 
   const parents = typeParents(roots, lookup, (type) => {
-    if (standaloneBound(type)) {
+    if (standaloneBounds(type)) {
       guarded.add(type);
     }
 
@@ -5744,14 +5760,15 @@ function typeEmitter(
     }
   }
 
-  function boundType({ min, max }: ArrayBounds, composed: boolean) {
+  function boundType(bounds: ArrayBounds | ArrayBounds[], composed: boolean) {
     // A sibling can constrain a key such as constructor on a non-array.
     const other = arrayOrOther("never", composed ? undefined : "unknown");
 
-    const parts = [
-      sharedAlias(other, context.sharedAliases),
-      sharedAlias(arrayLimit(min, max), context.sharedAliases),
-    ];
+    const parts = [sharedAlias(other, context.sharedAliases)];
+
+    for (const { min, max } of Array.isArray(bounds) ? bounds : [bounds]) {
+      parts.push(sharedAlias(arrayLimit(min, max), context.sharedAliases));
+    }
 
     count(parts.length);
 
@@ -5782,7 +5799,7 @@ function typeEmitter(
       return sharedAlias(target, products);
     }
 
-    const bounds = composed ? checkedArrayBounds(expr) : standaloneBound(expr);
+    const bounds = composed ? checkedArrayBounds(expr) : standaloneBounds(expr);
 
     if (bounds) {
       return boundType(bounds, composed);
