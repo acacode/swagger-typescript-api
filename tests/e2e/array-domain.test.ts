@@ -79,7 +79,72 @@ const legacyLengths = {
   NonNumeric: { oneOf: [unrestricted, { ...numeric, minItems: 1 }] },
 };
 
+const mixedChoice = { oneOf: [nonempty, { type: ["array", "object"] }] };
+const namedKeys = { propertyNames: { pattern: "^to" } };
+const noConstructor = { not: { required: ["constructor"] } };
+
 const lengths = {
+  MixedChoice: mixedChoice,
+  BoundChoice: { oneOf: [array, { minItems: 1 }] },
+  Limited: { ...ref("BoundChoice"), maxProperties: 1 },
+  ConditionalKeys: {
+    allOf: [
+      { oneOf: [nonempty, {}] },
+      { if: { not: { required: ["constructor"] } }, else: { required: ["x"] } },
+    ],
+  },
+  RequiredMethod: {
+    allOf: [
+      {
+        oneOf: [
+          nonempty,
+          { ...mixed, additionalProperties: { type: "string" } },
+        ],
+      },
+      { required: ["constructor"] },
+    ],
+  },
+  ConjunctExtras: {
+    allOf: [
+      mixedChoice,
+      { properties: { x: integer }, additionalProperties: { type: "string" } },
+    ],
+  },
+  ConjunctNames: { allOf: [ref("MixedChoice"), namedKeys] },
+  ConjunctNot: { allOf: [mixedChoice, noConstructor] },
+  RefNot: { ...ref("MixedChoice"), ...noConstructor },
+  Untyped: { minItems: 1 },
+  BoundAlias: ref("Untyped"),
+  BoundChain: ref("BoundAlias"),
+  BoundRow: {
+    type: "object",
+    properties: {
+      inline: { maxItems: 0 },
+      value: ref("BoundChain"),
+      list: { ...array, items: ref("Untyped") },
+      children: { ...array, items: ref("BoundRow") },
+    },
+  },
+  RowWithDependency: {
+    ...ref("BoundRow"),
+    type: "object",
+    properties: { value: { dependentRequired: { constructor: ["x"] } } },
+  },
+  RowWithPattern: {
+    ...ref("BoundRow"),
+    type: "object",
+    properties: { value: { patternProperties: { "^con": integer } } },
+  },
+  OverlappingRows: {
+    oneOf: [
+      ref("BoundRow"),
+      { type: "object", properties: { value: typedRow } },
+    ],
+  },
+  WithDependency: {
+    ...ref("Untyped"),
+    dependentRequired: { constructor: ["x"] },
+  },
   OnlyEmpty: { oneOf: [array, nonempty] },
   BinaryChoice: legacyLengths.BinaryChoice,
   Nonempty: { ...array, allOf: [true, { minItems: 1 }] },
@@ -103,6 +168,9 @@ const lengths = {
   },
   Parent: { oneOf: [nonempty, mixed], unevaluatedProperties: false },
   Count: { oneOf: [nonempty, { type: ["array", "object"], minProperties: 1 }] },
+  KeyLimit: { oneOf: [nonempty, { maxProperties: 1 }] },
+  ItemLimit: { oneOf: [{ maxProperties: 1 }, { ...array, minItems: 2 }] },
+  TypedLimit: { oneOf: [{ maxProperties: 1 }, { ...numeric, minItems: 1 }] },
   WithExtras: {
     oneOf: [
       { ...array, maxItems: 0 },
@@ -110,6 +178,27 @@ const lengths = {
     ],
   },
   Open: { oneOf: [nonempty, { ...mixed, additionalProperties: true }] },
+  Implicit: { oneOf: [nonempty, mixed] },
+  Names: { oneOf: [array, { propertyNames: { pattern: "^to" } }] },
+  ParentNames: { oneOf: [array, {}], propertyNames: { pattern: "^to" } },
+  ParentExtras: {
+    oneOf: [array, ref("Untyped")],
+    properties: { x: integer },
+    additionalProperties: { type: "string" },
+  },
+  Conditional: {
+    oneOf: [array, { if: { required: ["x"] }, else: { required: ["z"] } }],
+  },
+  Dependency: { oneOf: [array, { dependentRequired: { constructor: ["x"] } }] },
+  BoundedKeys: { oneOf: [array, { maxProperties: 1 }] },
+  ExcludedKey: {
+    oneOf: [
+      array,
+      {
+        anyOf: [array, { type: "object", not: { required: ["constructor"] } }],
+      },
+    ],
+  },
   Overlapping: { oneOf: [{ minItems: 1 }, { additionalProperties: true }] },
   ArrayParent: { ...array, oneOf: [{}, { minItems: 1 }] },
   Competing: {
@@ -299,6 +388,80 @@ describe("Exclusive array lengths", () => {
     }
   );
 
+  it("keeps long chains of referenced rows usable in compositions", async () => {
+    const schemas = Object.fromEntries(
+      Array.from({ length: 600 }, (_, i) => [
+        `Row${i + 1}`,
+        { type: "object", properties: { prev: ref(`Row${i}`) } },
+      ])
+    );
+
+    const source = schemaDocument("3.1.2", {
+      ...schemas,
+      Row0: { type: "object", properties: { value: { minItems: 1 } } },
+      Tagged: {
+        ...ref("Row600"),
+        type: "object",
+        properties: { tag: integer },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+        const leaf: api.Row0 = { value: { constructor: 1 } };
+        const root: api.Tagged = { prev: {}, tag: 1 };
+        const invalid: api.Tagged = { /*TS2322*/tag/*end*/: "bad" };
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("guards method keys in composed rows", async () => {
+    const accepts = await validators("3.1.2", lengths);
+    const row = { value: { constructor: 1 } };
+
+    expect(accepts("BoundRow", row)).toBeTruthy();
+    expect(accepts("RowWithDependency", row)).toBeFalsy();
+    expect(accepts("RowWithPattern", row)).toBeTruthy();
+    expect(
+      accepts("OverlappingRows", { value: { constructor: "ok" } })
+    ).toBeFalsy();
+    expect(
+      accepts("RowWithPattern", { value: { constructor: "bad" } })
+    ).toBeFalsy();
+  });
+
+  it("allows own method keys unless a sibling restricts them", async () => {
+    const accepts = await validators("3.1.2", lengths);
+    expect(accepts("Untyped", { constructor: 1, toString: 2 })).toBeTruthy();
+    expect(accepts("WithDependency", { constructor: 1 })).toBeFalsy();
+    expect(accepts("Overlapping", { constructor: 1 })).toBeFalsy();
+    expect(accepts("StringExtras", { constructor: "ok" })).toBeTruthy();
+    expect(accepts("StringExtras", { constructor: 1 })).toBeFalsy();
+  });
+
+  it("applies object restrictions inherited by mixed choices", async () => {
+    const accepts = await validators("3.1.2", lengths);
+
+    expect(accepts("ConjunctExtras", { constructor: "ok" })).toBeTruthy();
+    expect(accepts("ConditionalKeys", { other: 1 })).toBeTruthy();
+    expect(accepts("Limited", { constructor: 1, x: 1 })).toBeFalsy();
+    expect(
+      accepts("RequiredMethod", { constructor: 1, toString: "ok" })
+    ).toBeFalsy();
+
+    for (const name of [
+      "ConjunctExtras",
+      "ConjunctNames",
+      "ConjunctNot",
+      "RefNot",
+    ]) {
+      expect(accepts(name, { constructor: 1 })).toBeFalsy();
+    }
+  });
+
   it("validates the original alternatives", async () => {
     const accepts = await validators("3.1.2", lengths);
     expect(accepts("OnlyEmpty", [])).toBeTruthy();
@@ -323,6 +486,20 @@ describe("Exclusive array lengths", () => {
         type Text = Assert<Equal<api.BinaryChoice, [] | string>>;
         const named: api.Nullable = [/*TS2322*/1/*end*/];
         const /*TS2322*/inverted/*end*/: api.Inverted = [1];
+        const methodKeys: api.Untyped = { constructor: 1, toString: 2 };
+        const alias: api.BoundChain = { constructor: 1 };
+        const row: api.BoundRow = {
+          inline: { constructor: 1 },
+          value: { toString: 2 },
+          list: [{ constructor: 1 }],
+          children: [{ value: { constructor: 1 } }],
+        };
+        const recursive: api.RowWithDependency = { children: [{ value: [1] }] };
+        const sibling: api.RowWithDependency = { /*TS2322*/value/*end*/: { constructor: 1 } };
+        const pattern: api.RowWithPattern = { value: { constructor: 1 } };
+        const mismatch: api.RowWithPattern = { /*TS2322*/value/*end*/: { constructor: "bad" } };
+        const overlappingRows: api.OverlappingRows = { /*TS2322*/value/*end*/: { constructor: "ok" } };
+        const /*TS2322*/dependent/*end*/: api.WithDependency = { constructor: 1 };
         const positive: api.Positive = [1];
         positive.push("two");
         const /*TS2322*/zero/*end*/: api.Positive = [];
@@ -339,9 +516,36 @@ describe("Exclusive array lengths", () => {
         type None = Assert<Equal<api.NoLength, never>>;
         const rows: (api.Inline & api.Linked & api.Parent)[] = [[], { x: 1 }];
         const counted: api.Count = { x: 1 };
+        const keyLimit: api.KeyLimit[] = [[], { constructor: 1 }, { toString: 2 }];
+        const /*TS2322*/overlapKeyLimit/*end*/: api.KeyLimit = [1];
+        const itemLimit: api.ItemLimit[] = [[], [1], { constructor: 1 }];
+        const /*TS2322*/overlapItemLimit/*end*/: api.ItemLimit = [1, 2];
+        const typedLimit: api.TypedLimit = ["x"];
         const extras: api.WithExtras = { x: 1, extra: 2 };
         const open: api.Open = { x: 1, extra: 2 };
         const explicit: api.Open = { x: 1, constructor: 2, toString: 3 };
+        const implicit: api.Implicit[] = [[], { constructor: 1 }];
+        const countedKey: api.Count = { constructor: 1 };
+        const name: api.Names = { /*TS2322*/constructor/*end*/: 1 };
+        const /*TS2322*/parentName/*end*/: api.ParentNames = { constructor: 1 };
+        const mixedKey: api.MixedChoice = { constructor: 1 };
+        const ordinary: api.ConditionalKeys = { other: 1 };
+        const /*TS2322*/tooMany/*end*/: api.Limited = { constructor: 1, x: 1 };
+        const /*TS2322*/requiredMethod/*end*/: api.RequiredMethod = { constructor: 1, toString: "ok" };
+        const okMethod: api.RequiredMethod = { constructor: "ok", toString: "ok" };
+        const allowed: api.ConjunctExtras = { constructor: "ok" };
+        const badExtras: api.ConjunctExtras = { /*TS2322*/constructor/*end*/: 1 };
+        const badName: api.ConjunctNames = { /*TS2322*/constructor/*end*/: 1 };
+        const badNot: api.ConjunctNot = { /*TS2322*/constructor/*end*/: 1 };
+        const refNot: api.RefNot = { /*TS2322*/constructor/*end*/: 1 };
+        const typedParent: api.ParentExtras = { constructor: "ok" };
+        const /*TS2322*/badParent/*end*/: api.ParentExtras = { constructor: 1 };
+        const condition: api.Conditional = { /*TS2322*/constructor/*end*/: 1 };
+        const /*TS2322*/closedOverlap/*end*/: api.Parent = [1];
+        const /*TS2322*/countedOverlap/*end*/: api.Count = [1];
+        const dependency: api.Dependency = { /*TS2322*/constructor/*end*/: 1 };
+        const excessKeys: api.BoundedKeys = { /*TS2322*/constructor/*end*/: 1, x: 2 };
+        const excluded: api.ExcludedKey = { /*TS2322*/constructor/*end*/: 1 };
         const parentArray: api.ArrayParent = [];
         parentArray.push(/*TS2345*/1/*end*/);
         const missing: api.Competing = { constructor: 1 };
