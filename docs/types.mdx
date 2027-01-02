@@ -106,7 +106,7 @@ Both clients use the original JSON digits to decide whether a value is an intege
 
 When several alternatives match, use consistent integer formats where possible. The client prefers `bigint` for an `int64` alternative when the other constraints allow that choice.
 
-If an integer key matches several `patternProperties` rules, check the generated input type before sending a response back. For example, a request may require `{ xb: 2 }` and reject `{ xb: 2n }`. The decoded value of `xb` in the response `{"xb":2}` can be `2` or `2n`. Use `typeof` to narrow it.
+If a key matches several `patternProperties` rules for integers, check the generated input type before sending a request. For example, a request may require `{ xb: 2 }` and reject `{ xb: 2n }`. The decoded value of `xb` in the response `{"xb":2}` can be `2` or `2n`. Use `typeof` to narrow it.
 
 Within an `anyOf`, a matching numeric `const` or `enum` member takes precedence over a broader alternative. For example, if the generated type is `bigint | 2`, the client decodes the JSON number `2` as `2` and `3` as `3n`. Enable [Zod validation](/cli#validate-a-model) to check the whole response against the schema.
 
