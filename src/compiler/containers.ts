@@ -2837,9 +2837,19 @@ function evaluatedObject(
 
 function objectConstraint(
   context: TranslationContext,
-  fields: Field[]
+  fields: Field[],
+  properties: Raw
 ): TypeExpr | undefined {
   const { graph, rules, schema } = context;
+
+  const constrained =
+    rules?.keys !== undefined ||
+    Object.keys(properties).length > 0 ||
+    schema["unevaluatedProperties"] === false;
+
+  if (!constrained) {
+    return undefined;
+  }
 
   if (
     schema["unevaluatedProperties"] === false &&
@@ -3048,13 +3058,8 @@ export const objectType = (context: TranslationContext): TypeExpr => {
     );
   }
 
-  const constrained =
-    rules !== undefined ||
-    Object.keys(properties).length > 0 ||
-    context.schema["unevaluatedProperties"] === false;
-
-  if (!empty && !keys.catchall && constrained) {
-    const constraint = objectConstraint(context, fields);
+  if (!empty && !keys.catchall) {
+    const constraint = objectConstraint(context, fields, properties);
 
     if (constraint !== undefined) {
       return constraint;

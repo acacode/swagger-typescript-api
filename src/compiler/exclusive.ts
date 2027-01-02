@@ -1,4 +1,8 @@
-import { arrayBounds, schemaLayers } from "../dialects/positions.ts";
+import {
+  arrayBounds,
+  fallbackKeyword,
+  schemaLayers,
+} from "../dialects/positions.ts";
 import { evaluateSchema, kindAnalysis } from "../dialects/predicate.ts";
 import type { Predicate } from "../dialects/predicate.ts";
 import { isNumber, isRecord, isString, strings } from "../input/values.ts";
@@ -422,13 +426,15 @@ function closedBranches(
   return (branch: NodeRef) => restricted || keys(branch) !== "open";
 }
 
+const prototypeKey = (name: string) => name in Object.prototype;
+
 // A fresh literal in the object guard checks inherited methods before
 // its string index. An own method key needs the winning dictionary's type.
 function objectFallback(
-  { graph, node }: TranslationContext,
+  { graph, node, rules }: TranslationContext,
   branches: NodeRef[]
 ): ObjectTypeExpr | undefined {
-  const { evaluate } = kindAnalysis(graph, "object");
+  const { evaluate, local } = kindAnalysis(graph, "object");
 
   const [winner, rival] = branches.filter(
     (branch) => evaluate(branch) !== false
@@ -444,26 +450,47 @@ function objectFallback(
 
   const layers = schemaLayers(
     graph,
-    winner,
+    [node, ...(rules?.roots ?? [])],
     "alternatives",
     constraintTarget,
     evaluate
   );
 
+  const methods = new Set<string>();
   let additional: TypeExpr = "unknown";
 
   for (const { schema } of layers) {
-    const { properties, additionalProperties: extra } = schema;
+    const {
+      properties,
+      required,
+      minProperties,
+      additionalProperties: extra,
+      ...rest
+    } = schema;
 
-    if (extra === false) {
+    if (schema[fallbackKeyword(schema)] === false) {
       return objectDomain([]);
     }
 
+    // An own method supplies one property. Other object constraints
+    // can depend on which keys occur together.
+    const moreRequired = isNumber(minProperties) && minProperties > 1;
+
     if (
-      isRecord(properties) &&
-      Object.keys(properties).some((name) => name in Object.prototype)
+      local(rest) !== true ||
+      moreRequired ||
+      rest["not"] !== undefined ||
+      rest["if"] !== undefined
     ) {
       return undefined;
+    }
+
+    if (isRecord(properties) && Object.keys(properties).some(prototypeKey)) {
+      return undefined;
+    }
+
+    for (const name of strings(required).filter(prototypeKey)) {
+      methods.add(name);
     }
 
     if (isRecord(extra) && Object.keys(extra).length) {
@@ -477,7 +504,15 @@ function objectFallback(
     }
   }
 
-  return { ...objectDomain([]), additional };
+  // A sibling can require a method without declaring its type. Preserve
+  // the dictionary value here and leave presence to that sibling.
+  const fields = [...methods].map((name) => ({
+    name,
+    type: additional,
+    required: false,
+  }));
+
+  return { ...objectDomain(fields), additional };
 }
 
 const legacyFile = ({ type, format }: Raw) =>
@@ -553,7 +588,7 @@ function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
         evaluate,
         local,
         layers,
-        object === undefined && !overlap
+        object === undefined && !overlap && !finite
       );
     }
 

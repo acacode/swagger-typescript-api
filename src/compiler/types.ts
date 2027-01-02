@@ -136,13 +136,18 @@ export function checkedArrayBounds(member: TypeExpr): ArrayBounds | undefined {
     : checkedArrayBounds(member.projection);
 }
 
-export function arrayOrOther(array: TypeExpr): Untyped {
+export function arrayOrOther(array: TypeExpr, additional?: "unknown"): Untyped {
   return {
     kind: "untyped",
     text: "string",
     number: union(["number", "int64"]),
     array,
-    object: { kind: "object", fields: [], conditionalNames: "dynamic" },
+    object: {
+      kind: "object",
+      fields: [],
+      conditionalNames: "dynamic",
+      ...(additional && { additional }),
+    },
   };
 }
 
@@ -735,29 +740,17 @@ function includeArrayAliases(
   }
 }
 
-function jsonParents(
+export function typeParents(
   roots: Iterable<TypeExpr>,
-  lookup: (id: string) => TypeExpr | undefined
+  lookup: (id: string) => TypeExpr | undefined,
+  descend: (type: Exclude<TypeExpr, string>) => boolean
 ) {
   const pending = new Set(roots);
   const parents = new Map<TypeExpr, Set<Exclude<TypeExpr, string>>>();
-  const unknowns = new Set<TypeExpr>(["unknown"]);
-  const arrays = new Set<TypeExpr>();
 
   for (const type of pending) {
-    const scalar = isString(type);
-
-    if (scalar || type.kind === "mapped") {
-      // Only the consumer can resolve an imported type to unknown.
-      if (!scalar && type.projection === undefined) {
-        unknowns.add(type);
-      }
-
+    if (isString(type) || !descend(type) || type.kind === "mapped") {
       continue;
-    }
-
-    if (constrainsArray(type)) {
-      arrays.add(type);
     }
 
     const children =
@@ -772,6 +765,29 @@ function jsonParents(
       }
     }
   }
+
+  return parents;
+}
+
+function jsonParents(
+  roots: Iterable<TypeExpr>,
+  lookup: (id: string) => TypeExpr | undefined
+) {
+  const unknowns = new Set<TypeExpr>(["unknown"]);
+  const arrays = new Set<TypeExpr>();
+
+  const parents = typeParents(roots, lookup, (type) => {
+    // Only the consumer can resolve an imported type to unknown.
+    if (type.kind === "mapped" && type.projection === undefined) {
+      unknowns.add(type);
+    }
+
+    if (constrainsArray(type)) {
+      arrays.add(type);
+    }
+
+    return true;
+  });
 
   includeArrayAliases(arrays, parents);
 

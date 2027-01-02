@@ -346,7 +346,7 @@ export interface Composition {
   oneOfWinner?: { id: string; index: number };
   key: string;
   roots: NodeRef[];
-  sharedTargets: Set<string>;
+  namedTargets: Set<string>;
   literals: boolean;
   integerLiterals: boolean;
   int64: boolean;
@@ -465,9 +465,45 @@ function literalScope(
   return { literals, integerLiterals };
 }
 
-function hasSiblings(graph: Graph, schema: Raw) {
+function mixedArrayChoice(graph: Graph, roots: NodeRef | NodeRef[]) {
+  const arrays = kindAnalysis(graph, "array");
+  const objects = kindAnalysis(graph, "object");
+
+  const layers = schemaLayers(
+    graph,
+    roots,
+    "alternatives",
+    constraintTarget,
+    objects.evaluate
+  );
+
+  return layers.some(({ node, schema }) => {
+    const branches = list(schema["oneOf"]).map((_, index) =>
+      graph.child(node, "oneOf", index)
+    );
+
+    const winners = branches.filter(
+      (branch) => objects.evaluate(branch) !== false
+    );
+
+    return (
+      winners.length === 1 &&
+      branches.filter((branch) => arrays.evaluate(branch) !== false).length > 1
+    );
+  });
+}
+
+function hasSiblings(graph: Graph, root: NodeRef, schema: Raw) {
   if (!graph.dialect.jsonSchema2020 || !isString(schema["$ref"])) {
     return false;
+  }
+
+  const count =
+    schema["minProperties"] !== undefined ||
+    schema["maxProperties"] !== undefined;
+
+  if (count && mixedArrayChoice(graph, root)) {
+    return true;
   }
 
   return (
@@ -553,11 +589,19 @@ function containerScope(
   return references.length > 1 ? "mixed" : undefined;
 }
 
-function sharedTargets(graph: Graph, layers: Layer[]) {
+function namedTargets(graph: Graph, layers: Layer[]) {
   const seen = new Set<string>();
-  const shared = new Set<string>();
+  const named = new Set<string>();
 
   for (const { node, schema } of layers) {
+    if (isString(schema["$ref"]) && schema["not"] !== undefined) {
+      const target = graph.resolve(node, schema["$ref"]);
+
+      if (mixedArrayChoice(graph, target)) {
+        named.add(constraintTarget(graph, target).id);
+      }
+    }
+
     for (const index of list(schema["allOf"]).keys()) {
       let child = graph.child(node, "allOf", index);
 
@@ -568,7 +612,7 @@ function sharedTargets(graph: Graph, layers: Layer[]) {
         );
 
         if (seen.has(child.id)) {
-          shared.add(child.id);
+          named.add(child.id);
           break;
         }
 
@@ -577,7 +621,7 @@ function sharedTargets(graph: Graph, layers: Layer[]) {
     }
   }
 
-  return shared;
+  return named;
 }
 
 function groupProperties(
@@ -1702,7 +1746,26 @@ function branchContext(graph: Graph, layers: Layer[]) {
     return "container";
   }
 
-  return exact && layers.length > 1 ? "container" : "local";
+  if (layers.length < 2) {
+    return "local";
+  }
+
+  if (exact) {
+    return "container";
+  }
+
+  const object = kindAnalysis(graph, "object");
+
+  const constrained = layers.some(
+    ({ schema }) =>
+      schema["not"] !== undefined ||
+      schema["if"] !== undefined ||
+      object.local(schema) === null
+  );
+
+  return constrained && mixedArrayChoice(graph, roots)
+    ? "objectGuard"
+    : "local";
 }
 
 // The integer declarations refine number siblings, regardless of allOf order.
@@ -3866,7 +3929,7 @@ function collect(
     selected,
     rules: {
       ...branches,
-      sharedTargets: sharedTargets(graph, layers),
+      namedTargets: namedTargets(graph, layers),
       int64,
       integerChoice: int64
         ? undefined
@@ -5346,6 +5409,19 @@ export function sharedScope(
     }
   }
 
+  function retainProjection(
+    result: Composition,
+    deferred: ReturnType<typeof collect>["deferred"]
+  ) {
+    retain(result, deferred === "objectGuard" ? "local" : deferred);
+
+    if (deferred === "objectGuard") {
+      result.keys = needed.has(result) ? result.keys : undefined;
+      needed.add(result);
+      contextual = true;
+    }
+  }
+
   function itemAlternatives(
     siblings: NodeRef[],
     alternatives: NodeRef[],
@@ -5503,7 +5579,7 @@ export function sharedScope(
 
     if (known) {
       for (const id of layers.keys()) {
-        known.sharedTargets.add(id);
+        known.namedTargets.add(id);
       }
 
       return known;
@@ -5563,7 +5639,7 @@ export function sharedScope(
     }
 
     scopes.set(key, result);
-    retain(result, deferred);
+    retainProjection(result, deferred);
 
     if (matches.length) {
       result.arrayBranches = new Map(
@@ -6081,7 +6157,7 @@ export function composition(
     (Array.isArray(schema["allOf"]) && !singleReference(graph, schema)) ||
     (Array.isArray(schema["anyOf"]) && Array.isArray(schema["oneOf"]));
 
-  if (!overlap && !branching && !grouped && !hasSiblings(graph, schema)) {
+  if (!overlap && !branching && !grouped && !hasSiblings(graph, root, schema)) {
     if (hasBoundPredicate(graph, schema)) {
       checkConditionalBounds(graph, [root]);
     }

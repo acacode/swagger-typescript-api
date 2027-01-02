@@ -1524,7 +1524,7 @@ export class TypeTranslator {
 
     this.activeProjections.delete(id);
 
-    if (rules.literals || rules.sharedTargets.has(resolved.id)) {
+    if (rules.literals || rules.namedTargets.has(resolved.id)) {
       this.declareType(target, `${name}Projected`, "model", wire, id);
     }
 

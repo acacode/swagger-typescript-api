@@ -57,6 +57,7 @@ import {
   projectedAlternatives,
   tupleLength,
   typeKeys,
+  typeParents,
   union,
 } from "./types.ts";
 
@@ -5351,6 +5352,56 @@ function sharedTypes() {
   return new Map<TypeExpr | number, SharedType | undefined>();
 }
 
+function standaloneBound(type: TypeExpr): ArrayBounds | undefined {
+  if (isString(type)) {
+    return undefined;
+  }
+
+  if (type.kind === "checked" && type.constraint.kind === "array") {
+    return type.constraint;
+  }
+
+  if (type.kind !== "oneOf" || type.domains || type.members.length !== 2) {
+    return undefined;
+  }
+
+  // An object-only check accepts every array. The other branch's minimum
+  // therefore excludes that length and above when all items are allowed.
+  const array = type.members.find(isContainer);
+
+  if (array?.kind !== "array" || !array.min || array.max !== undefined) {
+    return undefined;
+  }
+
+  const objectCheck = type.members.some(
+    (part) => checksObjectsOnly(part) && typeProjection(part) === "unknown"
+  );
+
+  return objectCheck && !array.prefix.length && array.item === "unknown"
+    ? { kind: "array", min: 0, max: array.min - 1 }
+    : undefined;
+}
+
+function boundContainers(roots: Iterable<TypeExpr>, lookup: Lookup) {
+  const guarded = new Set<TypeExpr>();
+
+  const parents = typeParents(roots, lookup, (type) => {
+    if (standaloneBound(type)) {
+      guarded.add(type);
+    }
+
+    return type.kind === "ref" || isContainer(type);
+  });
+
+  for (const type of guarded) {
+    for (const parent of parents.get(type) ?? []) {
+      guarded.add(parent);
+    }
+  }
+
+  return guarded;
+}
+
 function projection(env: TypeEnvironment, direction: Direction) {
   const names = env.identifiers[direction];
 
@@ -5360,6 +5411,21 @@ function projection(env: TypeEnvironment, direction: Direction) {
 
     return name === undefined ? undefined : source.get(name);
   };
+
+  let guarded: Set<TypeExpr> | undefined;
+
+  function guardedReference(expr: TypeExpr): TypeExpr | undefined {
+    if (isString(expr) || expr.kind !== "ref") {
+      return undefined;
+    }
+
+    guarded ??= boundContainers(env.types.values(), lookup);
+    const target = lookup(expr.id);
+
+    return target !== undefined && guarded.has(target)
+      ? resolveReference(target, lookup)
+      : undefined;
+  }
 
   const impossible = new Map<TypeExpr, boolean>([["never", true]]);
 
@@ -5410,6 +5476,7 @@ function projection(env: TypeEnvironment, direction: Direction) {
   return {
     names,
     lookup,
+    guardedReference,
     impossibleItem,
     acceptsMethod: methodMatcher(lookup),
     expanding: new Set<ArrayTypeExpr>(),
@@ -5595,6 +5662,15 @@ function runtimeCheck(type: TypeExpr) {
   return type === "integer" || (!isString(type) && type.kind === "checked");
 }
 
+function repeatedMember(expr: TypeExpr) {
+  const type = typeProjection(expr);
+
+  return !isString(type) &&
+    ["object", "oneOf", "anyOf", "union", "intersection"].includes(type.kind)
+    ? type
+    : undefined;
+}
+
 function typeEmitter(
   context: Projection,
   node: NodeRef,
@@ -5602,6 +5678,20 @@ function typeEmitter(
 ) {
   let remaining = 65_536;
   const local = sharedTypes();
+  const pending = new Map<TypeExpr, SharedType>();
+
+  function guardedAlias(target: TypeExpr) {
+    const id = context.binding(target);
+    let alias = context.referenceProducts.get(id);
+
+    if (!alias) {
+      alias = reserveType(node);
+      context.referenceProducts.set(id, alias);
+      pending.set(target, alias);
+    }
+
+    return alias.reference;
+  }
 
   function count(amount = 1) {
     remaining -= amount;
@@ -5615,24 +5705,36 @@ function typeEmitter(
     }
   }
 
-  function* render(expr: TypeExpr, repeat: boolean): Emission {
+  function* render(
+    source: TypeExpr,
+    repeat: boolean,
+    composed = false
+  ): Emission {
     count();
 
-    const type = repeat ? typeProjection(expr) : expr;
+    // Siblings can constrain objects inside a referenced field or array item.
+    const guarded = composed ? context.guardedReference(source) : undefined;
 
-    const share =
-      repeat &&
-      !isString(type) &&
-      ["object", "oneOf", "anyOf", "union", "intersection"].includes(type.kind);
+    if (guarded !== undefined) {
+      return guardedAlias(guarded);
+    }
 
-    const member = share ? type : expr;
+    const bounds = composed ? undefined : standaloneBound(source);
+
+    const expr = bounds
+      ? arrayOrOther(arrayLimit(bounds.min, bounds.max), "unknown")
+      : source;
+
+    const shared = repeat ? repeatedMember(expr) : undefined;
+    const member = shared ?? expr;
+    const nested = composed || !isContainer(member);
 
     function emit(item: TypeExpr) {
-      return render(item, repeat && !share);
+      return render(item, repeat && !shared, nested);
     }
 
     function repeated(item: TypeExpr) {
-      return render(item, true);
+      return render(item, true, nested);
     }
 
     function* emitWithOrigin(): Emission {
@@ -5652,7 +5754,7 @@ function typeEmitter(
       return result;
     }
 
-    if (!share && (isString(member) || member.kind !== "intersection")) {
+    if (!shared && (isString(member) || member.kind !== "intersection")) {
       return yield* emitWithOrigin();
     }
 
@@ -5682,7 +5784,7 @@ function typeEmitter(
       context.budgets.set(body, count);
     }
 
-    const item = share ? sharedType() : items.get(id);
+    const item = shared ? sharedType() : items.get(id);
 
     if (!item) {
       items.delete(id);
@@ -5696,7 +5798,18 @@ function typeEmitter(
     return item.reference;
   }
 
-  return (member: TypeExpr) => typeNode(render(member, false));
+  return (member: TypeExpr) => {
+    const result = typeNode(render(member, false));
+
+    for (const [target, alias] of pending) {
+      count();
+      alias.bind(typeNode(render(target, false, true)));
+    }
+
+    pending.clear();
+
+    return result;
+  };
 }
 
 const nativeEnum = (style: TypeBinding["enumStyle"]) =>
