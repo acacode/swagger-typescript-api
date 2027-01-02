@@ -13,6 +13,7 @@ import {
 import type { TranslationContext } from "./containers.ts";
 import { annotationValue, untypedNumber } from "./containers.ts";
 import { constraintTarget } from "./limits.ts";
+import { binaryFormat } from "./scalars.ts";
 import { typeProductLimit } from "./type-products.ts";
 import type { Field, ObjectTypeExpr, TypeExpr } from "./types.ts";
 import {
@@ -479,6 +480,9 @@ function objectFallback(
   return { ...objectDomain([]), additional };
 }
 
+const legacyFile = ({ type, format }: Raw) =>
+  type === "file" || (type === "string" && binaryFormat(format));
+
 function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
   const { graph, rules } = context;
 
@@ -487,6 +491,10 @@ function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
   ];
 
   const wide = layers.some(({ schema }) => schema["format"] === "int64");
+
+  const binary =
+    !graph.dialect.jsonSchema2020 &&
+    layers.some(({ schema }) => legacyFile(schema));
 
   const finite =
     context.schema["unevaluatedProperties"] === false &&
@@ -499,6 +507,32 @@ function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
 
   function assertionsFor(kind: string) {
     const analysis = kindAnalysis(graph, kind);
+
+    if (binary && (kind === "string" || kind === "binary")) {
+      const local = (schema: Raw) => {
+        if (kind === "binary") {
+          return schema["type"] === undefined || legacyFile(schema)
+            ? null
+            : false;
+        }
+
+        return !legacyFile(schema) && analysis.local(schema);
+      };
+
+      const results = new Map<string, boolean | null>();
+
+      for (const { node, schema } of layers) {
+        if (Array.isArray(schema["enum"])) {
+          results.set(node.id, kind === "string" && analysis.evaluate(node));
+        }
+      }
+
+      return {
+        local,
+        evaluate: (branch: NodeRef) =>
+          evaluateSchema(graph, branch, local, results),
+      };
+    }
 
     if (!graph.dialect.jsonSchema2020 || (kind === "object" && !names)) {
       return analysis;
@@ -559,6 +593,10 @@ function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
     ["array", { kind: "array", prefix: [], item: "unknown", min: 0 }],
     ["object", object ?? objectDomain([])],
   ];
+
+  if (binary) {
+    kinds.push(["binary", "Blob"]);
+  }
 
   let overlap = false;
   const domains = branches.map(() => Array.of<TypeExpr>());

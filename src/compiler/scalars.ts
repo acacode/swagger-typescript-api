@@ -9,7 +9,7 @@ import type {
 import { callPlugin, identifier, synchronous } from "../api/plugins.ts";
 import type { frozenCopy } from "../input/values.ts";
 import { isRecord } from "../input/values.ts";
-import type { Options, Direction, NodeRef } from "../ir.ts";
+import type { Options, Direction, NodeRef, JsonValue } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import type { TranslationContext } from "./containers.ts";
 import type { Wire } from "./multipart.ts";
@@ -23,6 +23,9 @@ const importedScalar = z.object({
   name: identifier,
   from: z.string().refine((from) => from.trim() !== "" && !from.includes("\0")),
 });
+
+export const binaryFormat = (format: JsonValue | undefined) =>
+  format === "binary" || format === "file";
 
 const baseType = (
   type: string,
@@ -39,9 +42,8 @@ const baseType = (
     }
 
     case "string": {
-      const file = format === "binary" || format === "file";
-
-      return wire === "binary" || (!graph.dialect.jsonSchema2020 && file)
+      return wire === "binary" ||
+        (!graph.dialect.jsonSchema2020 && binaryFormat(format))
         ? "Blob"
         : "string";
     }
