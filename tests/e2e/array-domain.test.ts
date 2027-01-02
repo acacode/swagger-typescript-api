@@ -1,12 +1,65 @@
 import { describe, expect, it } from "vitest";
 
 import { consumerDiagnostics } from "../consumer.ts";
-import { schemaDocument } from "../schema.ts";
+import { schemaDocument, validators } from "../schema.ts";
 import { fetchModes, generateForMode } from "../support.ts";
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const integer = { type: "integer" };
 const numeric = { type: "array", items: integer };
+
+const array = { type: "array" };
+const nonempty = { ...array, minItems: 1 };
+
+const lengths = {
+  OnlyEmpty: { oneOf: [array, nonempty] },
+  Nonempty: { ...array, allOf: [true, { minItems: 1 }] },
+  Nullable: { oneOf: [ref("Nonempty"), array, { type: "null" }] },
+  Inverted: { oneOf: [array, { ...array, not: { maxItems: 0 } }] },
+  Positive: { oneOf: [array, { ...array, maxItems: 0 }] },
+  Covered: { oneOf: [array, nonempty, { ...array, maxItems: 0 }] },
+  NonNumeric: { oneOf: [array, { ...nonempty, items: integer }] },
+  Contains: { oneOf: [array, { ...array, contains: integer }] },
+  Bounded: { oneOf: [array, { ...nonempty, maxItems: 1 }] },
+};
+
+describe("Exclusive array lengths", () => {
+  it("validates the original alternatives", async () => {
+    const accepts = await validators("3.1.2", lengths);
+    expect(accepts("OnlyEmpty", [])).toBeTruthy();
+    expect(accepts("OnlyEmpty", [1])).toBeFalsy();
+    expect(accepts("NonNumeric", ["x"])).toBeTruthy();
+    expect(accepts("Contains", ["x"])).toBeTruthy();
+    expect(accepts("Bounded", [1, 2])).toBeTruthy();
+  });
+
+  it.each([...fetchModes, "standalone"] as const)(
+    "excludes lengths guaranteed to match a rival in %s",
+    async (mode) => {
+      const source = schemaDocument("3.1.2", lengths);
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const empty: api.OnlyEmpty = [];
+        empty.push(/*TS2345*/1/*end*/);
+        const /*TS2322*/both/*end*/: api.OnlyEmpty = [1];
+        const nullable: api.Nullable[] = [null, []];
+        const named: api.Nullable = [/*TS2322*/1/*end*/];
+        const /*TS2322*/inverted/*end*/: api.Inverted = [1];
+        const positive: api.Positive = [1];
+        positive.push("two");
+        const /*TS2322*/zero/*end*/: api.Positive = [];
+        type Covered = Assert<Equal<api.Covered, never>>;
+        const partial: api.NonNumeric & api.Contains = ["x"];
+        const longer: api.Bounded = [1, 2];
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+});
 
 describe.each([...fetchModes, "standalone"] as const)(
   "Exclusive arrays (%s)",
